@@ -1,0 +1,6 @@
+{
+  "name": "Diversion Transient House",
+  "description": "Online transient room booking with transparent weekday and weekend rates, real-time room availability, pet-friendly stays, and instant reservation requests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

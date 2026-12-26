@@ -1,0 +1,287 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable Zero-Trust Primitives
+    // ------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'diversionvigan@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRoomId(roomId) {
+      return roomId is string && roomId in [
+        'room-0', 'room-1', 'room-2', 'room-3',
+        'room-7', 'room-8', 'room-9', 'room-10',
+        'room-11', 'room-12', 'room-14', 'room-15',
+        'room-16', 'villa-1'
+      ];
+    }
+
+    function isValidRoomTypeId(typeId) {
+      return typeId is string && typeId in [
+        'big-family', 'loft-family', 'loft-family-wing',
+        'standard', 'family', 'private-villa'
+      ];
+    }
+
+    function isValidStatus(status) {
+      return status is string && status in ['pending', 'confirmed', 'completed', 'cancelled'];
+    }
+
+    function isValidDateStr(value) {
+      return value is string && value.size() == 10 && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidEmail(value) {
+      return value is string && value.size() >= 5 && value.size() <= 120 && value.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (synchronized verbatim with firebase-blueprint.json)
+    // ------------------------------------------------------------------
+    function isValidBooking(data, docId) {
+      return data.keys().hasAll([
+          'bookingId', 'referenceCode', 'userId',
+          'roomId', 'roomLabel', 'roomTypeId', 'roomTypeName',
+          'checkIn', 'checkOut', 'nights', 'weekdayNights', 'weekendNights',
+          'guests', 'billiardsHours', 'roomSubtotal', 'billiardsTotal', 'totalAmount',
+          'quoteRequired', 'bringPets',
+          'guestName', 'guestPhone', 'guestEmail', 'notes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'referenceCode', 'userId',
+          'roomId', 'roomLabel', 'roomTypeId', 'roomTypeName',
+          'checkIn', 'checkOut', 'nights', 'weekdayNights', 'weekendNights',
+          'guests', 'billiardsHours', 'roomSubtotal', 'billiardsTotal', 'totalAmount',
+          'quoteRequired', 'bringPets',
+          'guestName', 'guestPhone', 'guestEmail', 'notes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.bookingId is string && data.bookingId == docId && data.bookingId.size() >= 4 && data.bookingId.size() <= 128 && data.bookingId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 32 && data.referenceCode.matches('^[A-Z0-9\\-]+$')
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidRoomId(data.roomId)
+        && data.roomLabel is string && data.roomLabel.size() >= 1 && data.roomLabel.size() <= 24
+        && isValidRoomTypeId(data.roomTypeId)
+        && data.roomTypeName is string && data.roomTypeName.size() >= 1 && data.roomTypeName.size() <= 64
+        && isValidDateStr(data.checkIn)
+        && isValidDateStr(data.checkOut)
+        && data.checkOut > data.checkIn
+        && data.nights is int && data.nights >= 1 && data.nights <= 60
+        && data.weekdayNights is int && data.weekdayNights >= 0 && data.weekdayNights <= 60
+        && data.weekendNights is int && data.weekendNights >= 0 && data.weekendNights <= 60
+        && data.weekdayNights + data.weekendNights == data.nights
+        && data.guests is int && data.guests >= 1 && data.guests <= 40
+        && data.billiardsHours is int && data.billiardsHours >= 0 && data.billiardsHours <= 48
+        && data.roomSubtotal is int && data.roomSubtotal >= 0 && data.roomSubtotal <= 5000000
+        && data.billiardsTotal is int && data.billiardsTotal >= 0 && data.billiardsTotal <= 100000
+        && data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 5100000
+        && data.quoteRequired is bool
+        && data.bringPets is bool
+        && data.guestName is string && data.guestName.size() >= 2 && data.guestName.size() <= 100
+        && data.guestPhone is string && data.guestPhone.size() >= 7 && data.guestPhone.size() <= 24
+        && isValidEmail(data.guestEmail)
+        && data.notes is string && data.notes.size() <= 400
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomLock(data, docId) {
+      return data.keys().hasAll([
+          'bookingId', 'userId', 'roomId', 'roomTypeId',
+          'checkIn', 'checkOut', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookingId', 'userId', 'roomId', 'roomTypeId',
+          'checkIn', 'checkOut', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.bookingId is string && data.bookingId == docId && data.bookingId.size() >= 4 && data.bookingId.size() <= 128 && data.bookingId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidRoomId(data.roomId)
+        && isValidRoomTypeId(data.roomTypeId)
+        && isValidDateStr(data.checkIn)
+        && isValidDateStr(data.checkOut)
+        && data.checkOut > data.checkIn
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoogleFormSetting(data) {
+      return data.keys().hasAll(['formId', 'formTitle', 'responderUri', 'updatedAt'])
+        && data.keys().hasOnly(['formId', 'formTitle', 'responderUri', 'updatedAt'])
+        && data.formId is string && data.formId.size() >= 1 && data.formId.size() <= 128 && data.formId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.formTitle is string && data.formTitle.size() >= 1 && data.formTitle.size() <= 120
+        && data.responderUri is string && data.responderUri.size() >= 12 && data.responderUri.size() <= 300 && data.responderUri.matches('^https://docs\\.google\\.com/forms/.*')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMember(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string && data.uid == docId && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidEmail(data.email)
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // /bookings/{bookingId} — Private PII Collection
+    // ------------------------------------------------------------------
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && (existing().userId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming(), bookingId)
+        && (
+          (incoming().userId == request.auth.uid && incoming().status == 'pending')
+          || isAdmin()
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/roomLocks/$(bookingId))
+        && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.userId == incoming().userId
+        && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.roomId == incoming().roomId
+        && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.checkIn == incoming().checkIn
+        && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.checkOut == incoming().checkOut
+        && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.status == incoming().status;
+
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming(), bookingId)
+        && incoming().bookingId == existing().bookingId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Verified admin can update any mutable field
+          isAdmin()
+          // Tier 2: Booking owner can only cancel their own pending request (atomically synced with roomLock)
+          || (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/roomLocks/$(bookingId))
+            && getAfter(/databases/$(database)/documents/roomLocks/$(bookingId)).data.status == 'cancelled'
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /roomLocks/{bookingId} — Non-PII Availability Index
+    // ------------------------------------------------------------------
+    match /roomLocks/{bookingId} {
+      allow get: if isValidId(bookingId)
+        && (
+          existing().status in ['pending', 'confirmed']
+          || (isSignedIn() && (existing().userId == request.auth.uid || isAdmin()))
+        );
+
+      allow list: if resource.data.status in ['pending', 'confirmed']
+        || (isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin()));
+
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidRoomLock(incoming(), bookingId)
+        && (
+          (incoming().userId == request.auth.uid && incoming().status == 'pending')
+          || isAdmin()
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/bookings/$(bookingId))
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.userId == incoming().userId
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.roomId == incoming().roomId
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.checkIn == incoming().checkIn
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.checkOut == incoming().checkOut
+        && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.status == incoming().status;
+
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidRoomLock(incoming(), bookingId)
+        && incoming().bookingId == existing().bookingId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/bookings/$(bookingId))
+            && getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.status == 'cancelled'
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /settings/{settingId} — Host Integration Settings
+    // ------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isAdmin() && isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && settingId == 'googleForm'
+        && isValidGoogleFormSetting(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{adminId} — Host RBAC Allowlist (No Self-Escalation)
+    // ------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isAdmin() && isValidId(adminId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminMember(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+  }
+}
